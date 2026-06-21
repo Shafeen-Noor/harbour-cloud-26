@@ -25,9 +25,9 @@ import static org.springframework.test.web.client.match.MockRestRequestMatchers.
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withBadRequest;
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withServerError;
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withStatus;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
-import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -169,11 +169,15 @@ class PaymentControllerTest {
 		MockMultipartFile csvFile = new MockMultipartFile("file", "payments.csv",
 				MediaType.TEXT_PLAIN_VALUE, csvContent.getBytes(StandardCharsets.UTF_8));
 
-		mockMvc().perform(multipart("/api/v1/payments/propagate").file(csvFile))
-				.andExpect(status().isOk())
-				.andExpect(jsonPath("$.totalRecords").value(2))
-				.andExpect(jsonPath("$.successfulRecords").value(2))
-				.andExpect(jsonPath("$.failedRecords").value(0));
+		String response = mockMvc().perform(multipart("/api/v1/payments/propagate").file(csvFile))
+				.andExpect(status().isAccepted())
+				.andExpect(jsonPath("$.requestId", notNullValue()))
+				.andExpect(jsonPath("$.status").value("PENDING"))
+				.andReturn().getResponse().getContentAsString();
+
+		Number requestId = com.jayway.jsonpath.JsonPath.read(response, "$.requestId");
+
+		awaitDoneAndAssert(requestId, 2, 2, 0);
 
 		mockRestServer.verify();
 	}
@@ -197,11 +201,13 @@ class PaymentControllerTest {
 		MockMultipartFile csvFile = new MockMultipartFile("file", "payments.csv",
 				MediaType.TEXT_PLAIN_VALUE, csvContent.getBytes(StandardCharsets.UTF_8));
 
-		mockMvc().perform(multipart("/api/v1/payments/propagate").file(csvFile))
-				.andExpect(status().isOk())
-				.andExpect(jsonPath("$.totalRecords").value(2))
-				.andExpect(jsonPath("$.successfulRecords").value(1))
-				.andExpect(jsonPath("$.failedRecords").value(1))
+		String response = mockMvc().perform(multipart("/api/v1/payments/propagate").file(csvFile))
+				.andExpect(status().isAccepted())
+				.andReturn().getResponse().getContentAsString();
+
+		Number requestId = com.jayway.jsonpath.JsonPath.read(response, "$.requestId");
+
+		awaitDoneAndAssert(requestId, 2, 1, 1)
 				.andExpect(jsonPath("$.failures[0].lineNumber").value(3))
 				.andExpect(jsonPath("$.failures[0].idempotencyKey").value("key-csv-bad"))
 				.andExpect(jsonPath("$.failures[0].error", containsString("Validation Error")));
@@ -235,11 +241,13 @@ class PaymentControllerTest {
 		MockMultipartFile csvFile = new MockMultipartFile("file", "payments.csv",
 				MediaType.TEXT_PLAIN_VALUE, csvContent.getBytes(StandardCharsets.UTF_8));
 
-		mockMvc().perform(multipart("/api/v1/payments/propagate").file(csvFile))
-				.andExpect(status().isOk())
-				.andExpect(jsonPath("$.totalRecords").value(1))
-				.andExpect(jsonPath("$.successfulRecords").value(1))
-				.andExpect(jsonPath("$.failedRecords").value(0));
+		String response = mockMvc().perform(multipart("/api/v1/payments/propagate").file(csvFile))
+				.andExpect(status().isAccepted())
+				.andReturn().getResponse().getContentAsString();
+
+		Number requestId = com.jayway.jsonpath.JsonPath.read(response, "$.requestId");
+
+		awaitDoneAndAssert(requestId, 1, 1, 0);
 
 		mockRestServer.verify();
 	}
@@ -261,13 +269,37 @@ class PaymentControllerTest {
 		MockMultipartFile csvFile = new MockMultipartFile("file", "payments.csv",
 				MediaType.TEXT_PLAIN_VALUE, csvContent.getBytes(StandardCharsets.UTF_8));
 
-		mockMvc().perform(multipart("/api/v1/payments/propagate").file(csvFile))
-				.andExpect(status().isOk())
-				.andExpect(jsonPath("$.totalRecords").value(1))
-				.andExpect(jsonPath("$.successfulRecords").value(0))
-				.andExpect(jsonPath("$.failedRecords").value(1))
+		String response = mockMvc().perform(multipart("/api/v1/payments/propagate").file(csvFile))
+				.andExpect(status().isAccepted())
+				.andReturn().getResponse().getContentAsString();
+
+		Number requestId = com.jayway.jsonpath.JsonPath.read(response, "$.requestId");
+
+		awaitDoneAndAssert(requestId, 1, 0, 1)
 				.andExpect(jsonPath("$.failures[0].error", containsString("4xx")));
 
 		mockRestServer.verify();
+	}
+
+	private org.springframework.test.web.servlet.ResultActions awaitDoneAndAssert(Number requestId, int total, int success, int failed) throws Exception {
+		long timeout = 5000;
+		long start = System.currentTimeMillis();
+		MockMvc mvc = mockMvc();
+		while (System.currentTimeMillis() - start < timeout) {
+			String responseBody = mvc.perform(get("/api/v1/payments/propagate/" + requestId))
+					.andExpect(status().isOk())
+					.andReturn().getResponse().getContentAsString();
+			String status = com.jayway.jsonpath.JsonPath.read(responseBody, "$.status");
+			if ("DONE".equals(status)) {
+				break;
+			}
+			Thread.sleep(50);
+		}
+		return mvc.perform(get("/api/v1/payments/propagate/" + requestId))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.status").value("DONE"))
+				.andExpect(jsonPath("$.totalRecords").value(total))
+				.andExpect(jsonPath("$.successfulRecords").value(success))
+				.andExpect(jsonPath("$.failedRecords").value(failed));
 	}
 }

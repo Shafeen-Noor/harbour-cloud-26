@@ -64,12 +64,23 @@ public class PaymentController {
 
 	/**
 	 * Accepts a CSV file of coffee payments, parses it, and reliably propagates
-	 * each record to the configured external central system.
+	 * each record asynchronously to the configured external central system.
+	 * Returns 202 Accepted with the request ID.
 	 */
 	@PostMapping(value = "/propagate", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
-	public ResponseEntity<PropagationResponse> propagatePayments(
+	public ResponseEntity<BulkRequestStatusResponse> propagatePayments(
 			@RequestParam("file") MultipartFile file) throws IOException {
-		PropagationResponse response = paymentPropagationService.propagate(file.getInputStream());
+		BulkRequestStatusResponse response = paymentPropagationService.submitBulkRequest(file.getInputStream());
+		return ResponseEntity.accepted().body(response);
+	}
+
+	/**
+	 * Retrieves the status and failure details of a submitted bulk propagation request.
+	 */
+	@GetMapping("/propagate/{requestId}")
+	public ResponseEntity<BulkRequestStatusResponse> getBulkRequestStatus(
+			@PathVariable Long requestId) {
+		BulkRequestStatusResponse response = paymentPropagationService.getBulkRequestStatus(requestId);
 		return ResponseEntity.ok(response);
 	}
 
